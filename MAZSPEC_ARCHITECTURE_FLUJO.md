@@ -1,6 +1,18 @@
 # MazSpec — Arquitectura + Flujo SDD
 
-**Versión:** 2.0 (Draft — arquitectura de plataforma + flujo SDD integrados)
+**Versión:** 2.1 (Draft — arquitectura de plataforma + flujo SDD integrados)
+
+> **Consideraciones técnicas verificadas durante la implementación del MVP (openspec 1.5.0).**
+> Los supuestos sobre OpenSpec se contrastaron por ejecución y se incorporaron a este documento;
+> el resumen accionable está en el apéndice [§49](#49-consideraciones-técnicas-de-implementación).
+> En síntesis: **(1) ADR-019** — el schema del flujo se empaqueta en el npm `mazspec` pero se
+> resuelve a **nivel *usuario*** de OpenSpec (lo sincroniza `mazspec init`), no desde el paquete
+> de MazSpec ([§5](#5-relación-con-openspec), [§15](#15-schemas), [§35](#35-configuración),
+> [§39](#39-distribución-del-ecosistema-y-empaquetado), [§47](#47-decisiones-arquitectónicas-adrs));
+> **(2)** `openspec init` no genera `project.md`/`AGENTS.md` ni las carpetas `specs/`/`changes/`
+> → los gestiona MazSpec; **(3)** `mazspec doctor` es smoke test propio (el nativo es
+> insuficiente); **(4)** `propose`/`apply` "orquestan+instruyen" y `archive` aplica un gate
+> determinista; **(5)** build = monorepo npm workspaces + `tsc`.
 
 MazSpec es una plataforma corporativa construida **sobre** OpenSpec. Estandariza el
 desarrollo dirigido por especificaciones (SDD) distribuyendo estándares,
@@ -35,8 +47,9 @@ Al unir ambos documentos se han tomado estas decisiones:
   de referencia*, implementado mediante **MCPs** (que son extensiones). Otro
   backlog organizacional se soportaría con otro MCP sin tocar el Core.
 - **Configuración.** Conviven `openspec/project.md` + `openspec/AGENTS.md`
-  (contexto y reglas del repo, gestionados por OpenSpec) y `openspec/config.yaml`
-  (dependencias que declara MazSpec: `schema` + `packs`). Ver [§35](#35-configuración).
+  (contexto y reglas del repo — gestionados por MazSpec; `openspec init` 1.5.0 no los emite,
+  ver [§5](#5-relación-con-openspec)) y `openspec/config.yaml` (fichero **nativo de OpenSpec**;
+  MazSpec reutiliza sus claves `schema:`/`references:` y añade `packs:`). Ver [§35](#35-configuración).
 - **Dos fuentes de verdad de spec.** `openspec/specs/` = verdad viva por
   capacidad; `openspec/changes/` = propuestas en curso. El *delta spec* de cada
   change se funde en el spec vivo al archivar.
@@ -105,6 +118,7 @@ Al unir ambos documentos se han tomado estas decisiones:
 46. [Roadmap](#46-roadmap)
 47. [Decisiones arquitectónicas (ADRs)](#47-decisiones-arquitectónicas-adrs)
 48. [Notas de adopción](#48-notas-de-adopción)
+49. [Consideraciones técnicas de implementación](#49-consideraciones-técnicas-de-implementación)
 
 ---
 
@@ -224,36 +238,40 @@ actualizado de forma continua). El `archive` se **delega** en OpenSpec; `propose
 (`/opsx:*`) — MazSpec los envuelve vía los slash-commands + `openspec instructions`/
 `templates`, no reimplementándolos (ver tabla de verificación abajo).
 
-### Supuestos sobre OpenSpec — verificado (jul-2026, Fission-AI/OpenSpec)
+### Supuestos sobre OpenSpec — verificado por ejecución (openspec 1.5.0, 2026-07-09)
 
 Toda la arquitectura descansa en capacidades concretas de OpenSpec. Estado real contrastado
-contra la CLI y los docs actuales (`docs/cli.md`, `docs/concepts.md`):
+**por ejecución** durante la implementación del MVP (resumen accionable en
+[§49](#49-consideraciones-técnicas-de-implementación)):
 
 | Capacidad asumida | Estado | Nota / fallback |
 |---|---|---|
 | Modelo dos carpetas `specs/<cap>/spec.md` vivo + `changes/<slug>/` (proposal/design/tasks + delta) | ✅ **Exacto** | Coincide literalmente, incluido `.openspec.yaml` por change |
 | Delta `ADDED`/`MODIFIED`/`REMOVED` + fusión en `archive`; spec vivo nunca se archiva | ✅ **Exacto** | `archive` mueve el change a `changes/archive/` con prefijo de fecha |
-| `openspec/config.yaml` como config **nativa** de proyecto (declara `schema:` + `references:`) | ✅ **Nativo de OpenSpec** | **No** es un fichero de MazSpec: MazSpec lo **reutiliza** y añade sus claves ahí mismo (§35), sin config paralela |
+| `openspec/config.yaml` como config **nativa** de proyecto (declara `schema:` + `references:`) | ✅ **Nativo de OpenSpec** | **No** es un fichero de MazSpec: MazSpec lo **reutiliza** y añade sus claves ahí mismo (§35), sin config paralela. Matiz: el template por defecto de `openspec init` trae `schema:` (+ `context:`/`rules:` comentados); `references:` es opcional (stores) y **no** aparece por defecto |
 | Custom Schemas (estructura + plantillas + validadores) | ✅ **Sí** | `schema init/fork/validate/which`; estructura `openspec/schemas/<name>/schema.yaml` + `templates/{proposal,specs,design,tasks}.md`; precedencia **Project `openspec/schemas/` > User `~/.local/share/openspec/schemas/` > Package built-in** |
 | Profile con workflows `propose`/`explore`/`apply`/`sync`/`archive` | ✅ **Sí (como workflows)** | `openspec config profile`; `openspec update` los materializa en slash-commands + instrucciones por herramienta (`.claude/`, `.cursor/`). **No** son subcomandos CLI (salvo `archive`/`validate`). Los nombres del doc eran correctos |
-| Schema "global, no copiado al repo" | ✅ **Resuelto** | Se distribuye como **package built-in dentro del npm `mazspec`** (ADR-019): viaja con la versión de MazSpec, fuera del repo. Un schema project-local (`openspec/schemas/`) aún podría sobreescribirlo → "forzar siempre" lo garantiza el *flow enforcement* de MazSpec ([§15](#15-schemas)) |
-| `openspec/project.md` "gestionado por OpenSpec" | ⚠️ **Parcial** | `init/update` generan config de herramientas IA; `project.md` no aparece en concepts → tratar como **añadido de MazSpec**, no nativo |
+| Schema "global, no copiado al repo" | ✅ **Resuelto (con matiz de mecanismo)** | El schema viaja **empaquetado dentro del npm `mazspec`** (fuente de verdad, versionado, ADR-019), pero OpenSpec **no puede resolver schemas desde el paquete de MazSpec**: solo resuelve `project > user > SU PROPIO package built-in`. Por eso `mazspec init` **sincroniza** el schema al **dir de schemas *usuario*** de OpenSpec (`getGlobalDataDir()/schemas`; `%LOCALAPPDATA%/openspec/schemas` en Windows, `~/.local/share/openspec` en Unix) → resuelve como `Source: user`, fuera del repo. Un schema project-local (`openspec/schemas/`) aún lo sobreescribe → lo detecta `mazspec doctor` y lo previene el *flow enforcement* ([§15](#15-schemas)) |
+| `openspec/project.md` / `AGENTS.md` generados por `init` | ⚠️ **`openspec init` NO los emite** | Verificado en 1.5.0: `openspec init --tools claude` crea solo `config.yaml` + `.claude/commands/opsx/`; **ni `project.md` ni `AGENTS.md`**. Tratar ambos como **gestionados por MazSpec** (`project.md` = añadido de MazSpec; `AGENTS.md` podría venir de un `openspec update` posterior) |
 | `REQ-<cap>-NNN` (IDs de requisito) | ❌ **No nativo** | OpenSpec no tiene IDs de requisito; `archive` **solo funde texto**. La asignación/colisión ([§32](#32-metadatos-auditoría-y-trazabilidad) C3) y la fusión por `REQ-` ([§29](#29-fase-8--revisión-archive-y-merge) C4) las implementa MazSpec envolviendo `archive` |
 
 **Implicaciones — el motor OpenSpec queda debajo con su config y schemas propios.** El flujo
 de MazSpec **no reimplementa** nada: se materializa como **(a)** un `openspec config profile`
 con los workflows `propose/explore/apply/sync/archive`, **(b)** un **custom schema de
-OpenSpec** (`schema.yaml` + `templates/`) distribuido como **package built-in dentro del npm
-`mazspec`** (ADR-019) para no copiarse al repo, **(c)** seleccionado en el
-**`openspec/config.yaml` nativo** (`schema:`), y **(d)** el *flow enforcement* + packs de
-MazSpec sobre ese mismo fichero. Lo único puramente de MazSpec encima del motor: `REQ-`, `project.md`, la
-trazabilidad a DevOps/PBI y los gates. (Nota: renombrar el schema "OPSX" — colisiona con el
-*profile* `opsx` de OpenSpec.)
+OpenSpec** (`schema.yaml` + `templates/`) **empaquetado en el npm `mazspec`** y **sincronizado
+por `mazspec init` al nivel *usuario* de OpenSpec** (ADR-019) para no copiarse al repo, **(c)**
+seleccionado en el **`openspec/config.yaml` nativo** (`schema:`), y **(d)** el *flow
+enforcement* + packs de MazSpec sobre ese mismo fichero. Lo único puramente de MazSpec encima
+del motor: `REQ-`, `project.md`, la trazabilidad a DevOps/PBI y los gates. (Nota: renombrar el
+schema "OPSX" — colisiona con el *profile* `opsx` de OpenSpec.)
 
 **Pinning + smoke test.** `openspec` se fija por rango de compatibilidad en `config.yaml`
-(§35) y `mazspec doctor` ejecuta un **smoke test** que valida la superficie esperada
-(comandos disponibles, soporte de Custom Schema, estructura de carpetas) antes de correr el
-flujo. Un cambio incompatible de OpenSpec **falla en `doctor`**, no a mitad de un `apply`.
+(§35) y `mazspec doctor` ejecuta un **smoke test propio**. El `openspec doctor` nativo es
+**insuficiente** (solo reporta salud de "root" y "references"), así que MazSpec **no lo
+envuelve**: valida por su cuenta la superficie esperada — openspec instalado + versión en
+rango, resolución del schema del flujo (a nivel usuario, no a `openspec/schemas/`), estructura
+de carpetas, y que ningún schema project-local lo sombree — antes de correr el flujo. Un cambio
+incompatible de OpenSpec **falla en `doctor`**, no a mitad de un `apply`.
 
 ---
 
@@ -300,7 +318,7 @@ Glosario único de los términos del documento.
 | **Épica / PBI / Task** | Jerarquía en Azure DevOps. PBI = unidad organizacional y unidad normal de change. Task = reflejo de `tasks.md`. |
 | **Test Plan / Test Suite** | Plan de pruebas por feature (épica) con suites por PBI + suite E2E. |
 | **HITL** | *Human-in-the-loop*: gate donde el humano valida/decide. |
-| **project.md / AGENTS.md** | Reglas locales y hand-off agnóstico de agente (gestionados por OpenSpec). |
+| **project.md / AGENTS.md** | Reglas locales y hand-off agnóstico de agente (**gestionados por MazSpec**; `openspec init` 1.5.0 no los emite, ver [§5](#5-relación-con-openspec)). |
 
 **Modelo público vs. interno.** El desarrollador trabaja con conceptos funcionales
 (Packs, Providers, Schemas, MCPs, Skills); internamente **todos** son Extensiones
@@ -614,12 +632,16 @@ confundir dos mecanismos distintos que el documento a veces junta:
   [§30](#30-validación-y-quality-gates)), que comprueban que las evidencias de cada HITL
   están aprobadas antes de avanzar.
 
-El schema **se aplica siempre y no se copia al repo**: se distribuye como **package built-in
-dentro del paquete npm `mazspec`** (ADR-019), así que viaja con la versión de MazSpec y
-OpenSpec lo resuelve por su precedencia nativa sin materializarlo en `openspec/schemas/`. Que
-"el flujo se cumple" es responsabilidad de la allowlist + los gates, no del schema. (Una
-organización puede publicar variantes corporativas — p. ej. `@empresa/schema-enterprise` —
-que forkeen el built-in; siguen resolviéndose por precedencia de OpenSpec.)
+El schema **se aplica siempre y no se copia al repo**: viaja **empaquetado dentro del npm
+`mazspec`** (fuente de verdad, versionado, ADR-019). Como OpenSpec **no resuelve schemas desde
+el paquete de MazSpec** (solo `project > user > su propio package`), `mazspec init` lo
+**sincroniza al nivel *usuario* de OpenSpec** (`getGlobalDataDir()/schemas`), donde OpenSpec lo
+resuelve por precedencia **User** sin materializarlo en `openspec/schemas/` del repo
+(verificado durante la implementación del MVP: `openspec schema which mazspec-flow` → `Source: user`). Que "el flujo se
+cumple" es responsabilidad de la allowlist + los gates, no del schema. Un schema project-local
+en `openspec/schemas/` **sí** sombrearía al de usuario (precedencia Project); por eso `mazspec
+doctor` lo detecta. (Una organización puede publicar variantes corporativas — p. ej.
+`@empresa/schema-enterprise` — que forkeen el built-in; se sincronizarían igual al nivel usuario.)
 
 ---
 
@@ -775,6 +797,11 @@ mazspec/
     tests/  docs/  package.json
 ```
 
+> **Build en el MVP (verificado):** monorepo **npm workspaces + `tsc -b`** (TypeScript ESM /
+> NodeNext); binario `mazspec` expuesto vía `npm link`. Paquetes construidos en el MVP:
+> `cli, core, openspec, providers, schemas`; `resolver, registry, cache, extensions` quedan
+> **diferidos** (llegan con Packs/Skills). Ver [§49](#49-consideraciones-técnicas-de-implementación).
+
 | Paquete | Responsabilidad | No debe conocer |
 |---|---|---|
 | **CLI** | Interpretar comandos, validar argumentos, invocar el Core. Sin lógica de negocio. | — |
@@ -836,7 +863,7 @@ skill de procedimiento (`mazspec skill <name>`), forzando pasar por el método.
 
 | Comando `mazspec` | Fase / paso lógico | Producto |
 |---|---|---|
-| `init` | Fase 0 — preparación del repo | `openspec/` + `project.md` + `AGENTS.md` + stubs de agente + config MCP + pipeline |
+| `init` | Fase 0 — preparación del repo | `openspec/` + `project.md` + `AGENTS.md` + stubs de agente + config MCP + pipeline (visión). **MVP:** schema a nivel usuario + `openspec init` + `config.yaml` + carpetas + stubs Claude Code; el resto diferido ([§21](#21-fase-0--preparación-del-repo)) |
 | `install` / `update` / `list` | Plataforma — extensiones | Packs/Providers/Schemas/MCPs instalados/actualizados/listados |
 | `discovery` | Fase 1 — Discovery | `discovery.md`: contexto, tipo de proyecto, épica/PBIs candidatas o validadas |
 | `explore` | Apoyo — conversación exploratoria | Sin artefacto formal |
@@ -862,6 +889,16 @@ skill de procedimiento (`mazspec skill <name>`), forzando pasar por el método.
 
 Todos disponen de ayuda integrada (`mazspec --help`, `mazspec propose --help`…).
 Solo se ejecutan los comandos y subcomandos permitidos (**allowlist**).
+
+> **Cómo conducen `propose`/`apply` al agente (verificado en el MVP — "orquestar + instruir").**
+> `mazspec propose`/`apply` **no invocan IA por su cuenta**: preparan el estado (crean el change
+> con `openspec new change`, emiten las instrucciones del schema con `openspec instructions`) y
+> **guían** al agente para que ejecute los slash-commands `/opsx:propose` / `/opsx:apply`; el
+> agente escribe los artefactos e implementa, y el humano decide en los gates. `archive` es un
+> **passthrough a `openspec archive`** precedido de un **gate determinista** (`validate` + gate K
+> por evidencia en `tasks.md`). Coherente con [§18](#18-diseño-técnico-del-core) ("Delega en
+> OpenSpec": `propose/apply/archive/validate`) y [§5](#5-relación-con-openspec) (son slash-commands,
+> no subcomandos CLI salvo `archive`/`validate`). Ver [§49](#49-consideraciones-técnicas-de-implementación).
 
 ---
 
@@ -903,26 +940,35 @@ graph TD
 ## 21. Fase 0 — Preparación del repo
 
 Se ejecuta una sola vez por repo (`mazspec init`). No se repite por feature. Un
-solo comando deja el repo listo: inicializa OpenSpec con el schema del flujo, genera
+solo comando deja el repo listo: sincroniza el schema del flujo al nivel usuario de
+OpenSpec, inicializa OpenSpec, crea las carpetas del modelo de dos carpetas, genera
 por cada IA seleccionada un *stub* ligero que apunta a las skills, y deja la
 configuración de los MCPs y una plantilla de pipeline. Es **idempotente** y no pisa
 ficheros ajenos.
 
+> **Estado en el MVP (verificado):** `mazspec init` materializa **schema (a nivel usuario) +
+> `openspec init` + `config.yaml → schema: mazspec-flow` + carpetas `specs/`/`changes/`
+> (creadas explícitamente, porque `openspec init` las crea perezosamente) + stubs de Claude
+> Code**. `project.md`/`AGENTS.md`, config de MCPs y pipeline son de la **visión completa** y
+> quedan **diferidos** (no se generan aún). Ver [§49](#49-consideraciones-técnicas-de-implementación).
+
 ```mermaid
 graph LR
-    A["mazspec init (OpenSpec + schema del flujo)"] --> B["openspec/ creado (specs/, changes/)"]
-    A --> C["stubs de agente instalados (.claude/, .codex/… según herramienta)"]
-    A --> C2["config de MCPs (DevOps, skills, estimación) + pipeline"]
-    B --> D["openspec/project.md"]
+    A["mazspec init"] --> S["schema mazspec-flow → nivel usuario de OpenSpec"]
+    A --> B["openspec/ creado (config.yaml; specs/, changes/ creadas por mazspec)"]
+    A --> C["stubs de agente instalados (.claude/… según herramienta)"]
+    A --> C2["(visión) config de MCPs + pipeline — diferido en MVP"]
+    B --> D["(visión) openspec/project.md — diferido en MVP"]
     D --> E["Contexto de proyecto, stack, convenciones"]
     F[Skills MCP existentes] --> E
-    G["AGENTS.md gestionado por OpenSpec"] --> E
+    G["AGENTS.md gestionado por MazSpec — diferido en MVP"] --> E
 ```
 
-**Artefactos:** `openspec/project.md` (stack, arquitectura, convenciones, reglas
-del proceso SDD; sustituye a `constitution.md` de spec-kit), `openspec/AGENTS.md`
-(hand-off agnóstico), `openspec/specs/` (vacío al inicio) y `openspec/changes/`
-(vacío al inicio).
+**Artefactos:** `openspec/config.yaml` (con `schema: mazspec-flow`), `openspec/specs/` y
+`openspec/changes/` (vacíos al inicio) y stubs de agente. En la visión completa se suman
+`openspec/project.md` (stack, arquitectura, convenciones, reglas del proceso SDD; sustituye a
+`constitution.md` de spec-kit) y `openspec/AGENTS.md` (hand-off agnóstico) — ambos gestionados
+por MazSpec y **diferidos en el MVP**.
 
 **Decisiones de equipo a documentar en `project.md`:** convenciones de nombrado de
 changes, organización de `specs/` por capacidad, regla de actualización de doc (el
@@ -1645,7 +1691,9 @@ configuración personal, e independiente del Provider.
 - `openspec/project.md` — stack, arquitectura, convenciones, reglas del proceso SDD
   (sustituye a `constitution.md`). Añadido de MazSpec (no nativo de OpenSpec, ver
   [§5](#5-relación-con-openspec)).
-- `openspec/AGENTS.md` — hand-off agnóstico de agente (generado por OpenSpec `init/update`).
+- `openspec/AGENTS.md` — hand-off agnóstico de agente. Nota (verificado en 1.5.0):
+  `openspec init` **no** lo genera; podría materializarlo un `openspec update` posterior. En el
+  MVP se trata como gestionado por MazSpec (aún no lo crea `mazspec init`).
 - `openspec/config.yaml` — **fichero nativo de OpenSpec**, no de MazSpec. OpenSpec ya lo usa
   para `schema:` (selección del custom schema) y `references:` (stores). MazSpec **no crea
   un config paralelo**: reutiliza este mismo fichero y añade sus claves (`packs:`, políticas)
@@ -1654,19 +1702,21 @@ configuración personal, e independiente del Provider.
 ```yaml
 # openspec/config.yaml  — nativo de OpenSpec + claves MazSpec en el mismo fichero
 project: { name: inventario }
-schema: enterprise            # NATIVO OpenSpec — resuelve openspec/schemas/enterprise/
-                              # (o el built-in/user-level que distribuye MazSpec)
-references: [team-context]    # NATIVO OpenSpec — stores referenciados
+schema: mazspec-flow          # NATIVO OpenSpec — resuelve al schema del flujo que
+                              # 'mazspec init' sincroniza al nivel USUARIO de OpenSpec
+                              # (getGlobalDataDir()/schemas), no a openspec/schemas/ del repo
+references: [team-context]    # NATIVO OpenSpec — stores (opcional; no viene por defecto)
 packs:                        # MazSpec — conocimiento versionado (§12)
   - dotnet@2.0.0
   - security@1.5.0
 ```
 
 El **schema seleccionado** se resuelve por la precedencia nativa de OpenSpec (Project
-`openspec/schemas/` > User `~/.local/share/openspec/schemas/` > Package built-in); MazSpec
-lo distribuye como built-in/user-level para que **no se copie al repo** y aplica su
-allowlist + gates para que **no lo sobreescriba** un schema project-local
-([§15](#15-schemas)).
+`openspec/schemas/` > User `getGlobalDataDir()/schemas` > Package built-in de OpenSpec). MazSpec
+empaqueta su schema en el npm `mazspec` y `mazspec init` lo **instala en el nivel *usuario***
+(OpenSpec no resuelve schemas desde paquetes de terceros), para que **no se copie al repo**;
+además aplica allowlist + gates + aviso de `doctor` para que **no lo sobreescriba** un schema
+project-local ([§15](#15-schemas)).
 
 ### Niveles
 
@@ -1804,7 +1854,8 @@ Tres niveles: **Core → Extensiones → Configuración de uso**.
 - **Paquetes:** `mazspec` (principal, **incluye el schema del flujo built-in**, ADR-019);
   oficiales `@mazspec/pack-dotnet`, `@mazspec/provider-claude`; corporativos `@empresa/…`
   (p. ej. `@empresa/schema-enterprise` que forkea el built-in). El schema de referencia no es
-  un paquete aparte: viaja dentro de `mazspec`.
+  un paquete aparte: viaja empaquetado dentro de `mazspec` y `mazspec init` lo instala al
+  **nivel usuario** de OpenSpec (OpenSpec no resuelve schemas desde paquetes de terceros).
 - **Entorno de usuario:** `~/.mazspec/{cache,providers,config,logs,registry}`.
 - **Proyecto:** `openspec/{project.md, AGENTS.md, config.yaml, specs/, changes/}`.
 - **Corporativo:** Registry con packs, skills, schemas y providers aprobados.
@@ -1817,14 +1868,17 @@ del flujo** (estructura y plantillas con trazabilidad a PBI) **y** el *flow enfo
 (allowlist de comandos + gates por evidencia que preservan HITL y trazabilidad, ver
 [§15](#15-schemas)); trae OpenSpec como dependencia y no incorpora IA propia.
 
-**Qué prepara en el repo** (`mazspec init`, idempotente): inicializa OpenSpec con el
-schema del flujo; genera por cada IA un *stub* que apunta a las skills; deja config
-de MCPs y plantilla de pipeline; no pisa ficheros ajenos.
+**Qué prepara en el repo** (`mazspec init`, idempotente): sincroniza el schema del flujo al
+nivel usuario de OpenSpec; ejecuta `openspec init` y fija `schema:` en `config.yaml`; crea las
+carpetas `specs/`+`changes/` (OpenSpec las crea perezosamente); genera por cada IA un *stub*
+que apunta al método/skills; deja config de MCPs y plantilla de pipeline; no pisa ficheros
+ajenos. (En el **MVP** solo se materializan schema + `openspec init` + carpetas + stubs de
+Claude Code; `project.md`/`AGENTS.md`/config MCP/pipeline son de la visión completa, diferidos.)
 
 **Qué garantiza:** el schema del flujo se aplica siempre y **no se copia al repo** — viaja
-como **package built-in dentro del propio npm `mazspec`** (ADR-019) y OpenSpec lo resuelve
-por precedencia nativa; solo se ejecutan comandos permitidos (allowlist); los puntos HITL y
-la trazabilidad a Azure DevOps se conservan.
+empaquetado en el npm `mazspec` (ADR-019) y `mazspec init` lo **sincroniza al nivel *usuario*
+de OpenSpec**, que lo resuelve por precedencia User; solo se ejecutan comandos permitidos
+(allowlist); los puntos HITL y la trazabilidad a Azure DevOps se conservan.
 
 **Distribución:** paquete instalable (npm, tarball interno o git), agnóstico del
 stack del repo (.NET, Python, frontend…). El detalle técnico completo (arquitectura,
@@ -1986,6 +2040,10 @@ código con licencia incompatible.
 
 ## 46. Roadmap
 
+> **Seguimiento por fase.** Las 8 fases de abajo son la definición canónica. A medida que se
+> **entrega** cada fase, se añade aquí un **cuadro** que apunta a su **plantilla/entregable** y
+> registra su estado y siguiente paso (empezando por el MVP, abajo).
+
 | Fase | Objetivo | Alcance principal |
 |---|---|---|
 | **1. Core inicial** | Núcleo mínimo | CLI, config, Extension Manifest+Loader, Cache, integración OpenSpec. `init`, `propose`, `apply` |
@@ -2009,6 +2067,20 @@ manual**: Discovery acepta el AF pegado/adjunto localmente sin MCP, y `apply` fu
 Providers. Los MCP y el catálogo de Providers **enriquecen** esas fases después, no las
 habilitan por primera vez. **Principio:** nuevas capacidades mediante **extensiones**, no
 cambios constantes en el Core.
+
+### Cuadros por fase entregada
+
+> **▶ MVP — ✅ entregado.** Cubre **Fase 1** (Core inicial) + una **rebanada de Fase 4** (flujo
+> SDD `propose → apply → archive` con gates HITL) + **un provider de Fase 5** (Claude Code), en
+> **modo manual** y **sin gobierno**.
+> · **Plantilla de (re)generación e implementación/pruebas:** [`MVP_TEMPLATE.md`](./MVP_TEMPLATE.md)
+> — fuente única del MVP; el plan de milestones `MAZSPEC_MVP.md` es **derivado** y se **(re)genera**
+> desde ella (`MVP_TEMPLATE.md` §0), por lo que puede no existir en el repo en un momento dado.
+> · **Consideraciones técnicas:** [§49](#49-consideraciones-técnicas-de-implementación).
+> · **Siguiente paso:** **P3 — piloto en un repo de producción real** (brownfield); los pilotos
+> P1/P2 fueron **sintéticos**. Cerraría la validación de la Fase 1 antes de invertir en Fase 2.
+>
+> _(Las siguientes fases añadirán aquí su propio cuadro — plantilla + estado + siguiente paso — al entregarse.)_
 
 ---
 
@@ -2034,7 +2106,7 @@ cambios constantes en el Core.
 | **016** | **Trazabilidad `REQ-` + `AB#`.** IDs estables de requisito asignados en `archive`, con procedencia (change, PBI, PR). | Aceptado |
 | **017** | **Integración organizacional vía MCP.** Azure DevOps/PMO/estimación se integran como MCPs (extensiones), preservando el agnosticismo del Core. | Aceptado |
 | **018** | **Modo único PBI + Tasks.** `tasks.md` es la fuente de verdad; las Tasks de DevOps son su reflejo, siempre sincronizado con HITL. | Aceptado |
-| **019** | **Schema del flujo built-in en el paquete `mazspec`.** El custom schema de OpenSpec del flujo se distribuye **dentro del npm `mazspec`** (no como paquete aparte ni copiado al repo): viaja atado a la versión de MazSpec (reproducible) y OpenSpec lo resuelve por precedencia nativa. Variantes corporativas lo forkean como extensión. *Coste:* actualizar el schema implica publicar versión de `mazspec`. | Aceptado |
+| **019** | **Schema del flujo empaquetado en `mazspec`, instalado a nivel usuario.** El custom schema del flujo se distribuye **dentro del npm `mazspec`** (fuente de verdad, atado a la versión, no como paquete aparte ni copiado al repo). Como OpenSpec **solo resuelve schemas `project > user > su propio package`** y no ve el paquete de MazSpec (verificado por ejecución durante la implementación del MVP, openspec 1.5.0), **`mazspec init` sincroniza el schema al dir de schemas *usuario* de OpenSpec** (`getGlobalDataDir()/schemas`) → resuelve como `Source: user`, fuera del repo. Variantes corporativas lo forkean como extensión (se sincronizan igual). *Coste:* actualizar el schema implica publicar versión de `mazspec` y que `init` re-sincronice; un schema project-local en el repo lo sombrea (lo detecta `mazspec doctor`). | Aceptado (revisado 2026-07-09) |
 
 **Principio final de arquitectura:** *OpenSpec define el proceso · MazSpec
 proporciona conocimiento, gobierno y flujo · las extensiones proporcionan
@@ -2063,3 +2135,29 @@ decide en los gates.*
 - **Herramienta/agente:** empezar con uno de referencia por equipo/repo hasta tener
   soltura con OpenSpec; si se permite más de uno, documentar cuándo se cambia y exigir
   handoff.
+
+---
+
+## 49. Consideraciones técnicas de implementación
+
+Checklist de las **consideraciones verificadas por ejecución** al implementar el MVP (openspec
+1.5.0). Es el punto de entrada único a tener en cuenta al **(re)generar el MVP**; cada punto
+enlaza a la sección donde vive el detalle. (El *cómo* implementar y probar paso a paso vive en
+[`MVP_TEMPLATE.md`](./MVP_TEMPLATE.md), fuera de este documento.)
+
+| # | Consideración | Implicación al implementar | Detalle |
+|---|---|---|---|
+| C1 | **El schema del flujo se resuelve a nivel *usuario*, no desde el paquete de MazSpec.** OpenSpec solo resuelve `project > user > su propio package built-in` y **no ve** el npm `mazspec`. | `mazspec init` debe **sincronizar** el schema (empaquetado en `mazspec`) al dir de schemas *usuario* de OpenSpec (`getGlobalDataDir()/schemas`: `%LOCALAPPDATA%/openspec/schemas` en Windows, `~/.local/share/openspec` en Unix). Debe resolver como `Source: user`, **fuera del repo**. | [§15](#15-schemas), [§47 ADR-019](#47-decisiones-arquitectónicas-adrs) |
+| C2 | **Un `openspec/schemas/<name>/` en el repo sombrea al de usuario** (precedencia Project > User). | `mazspec doctor` debe **detectar** el shadow y avisar; el *flow enforcement* debe prevenirlo. | [§5](#5-relación-con-openspec), [§15](#15-schemas) |
+| C3 | **`openspec init` es perezoso:** crea solo `config.yaml` + `.claude/commands/opsx/`; **no** crea `openspec/{specs,changes}` ni `project.md`/`AGENTS.md`. | `mazspec init` crea las carpetas **explícitamente**; `project.md`/`AGENTS.md` los gestiona MazSpec (en el MVP quedan diferidos). | [§5](#5-relación-con-openspec), [§21](#21-fase-0--preparación-del-repo), [§35](#35-configuración) |
+| C4 | **`openspec doctor` nativo es insuficiente** (solo salud de "root/references"). | `mazspec doctor` implementa un **smoke test propio** (openspec instalado + versión en rango + resolución del schema a nivel usuario + carpetas + shadow); no lo envuelve. | [§5](#5-relación-con-openspec) |
+| C5 | **`openspec new change` no scaffolda artefactos:** crea `dir` + `.openspec.yaml`. Los artefactos los escribe el agente siguiendo `openspec instructions <artifact> --change`. | `mazspec propose` andamia el change y **guía** al agente (no genera artefactos por sí mismo). | [§5](#5-relación-con-openspec), [§19](#19-cli-unificada-mazspec) |
+| C6 | **`propose`/`apply` "orquestan + instruyen"** (no invocan IA). `archive` = passthrough a `openspec archive -y` precedido de un **gate determinista**. | Implementar `propose`/`apply` como preparación de estado + guía de los slash-commands `/opsx:*`; `archive` con gate: `openspec validate` OK **y** evidencia HITL en `tasks.md` (tareas `[x]` + `Implementation validated: Yes`), si no NO archiva. | [§18](#18-diseño-técnico-del-core), [§19](#19-cli-unificada-mazspec), [§28](#28-fase-7--implementación-agnóstica-de-herramienta) |
+| C7 | **`openspec/config.yaml`:** el template por defecto trae `schema:` (+ `context:`/`rules:` comentados); `references:` es opcional (stores) y **no** aparece por defecto. | Fijar `schema: mazspec-flow` de forma **idempotente** (edición por líneas, preservando comentarios); no asumir `references:`. | [§5](#5-relación-con-openspec), [§35](#35-configuración) |
+| C8 | **Flags no interactivos confirmados:** `openspec init --tools <t> --profile <core\|custom>`, `openspec archive -y` (+ `--skip-specs`, `--no-validate`, `--json`), `openspec validate <change>`, `openspec status --change <slug>`, `openspec instructions <artifact> --change <slug>`. | Envolver estos flags en el OpenSpec Adapter; aislar toda la integración con la CLI de OpenSpec en un solo paquete (`doctor` detecta drift). | [§18](#18-diseño-técnico-del-core) |
+| C9 | **Build / distribución:** monorepo **npm workspaces + `tsc -b`** (TypeScript ESM/NodeNext); binario `mazspec` vía `npm link` en desarrollo. Paquetes del MVP: `cli, core, openspec, providers, schemas`. | `resolver, registry, cache, extensions` quedan **diferidos** (llegan con Packs/Skills). | [§18](#18-diseño-técnico-del-core), [§39](#39-distribución-del-ecosistema-y-empaquetado) |
+| C10 | **`REQ-` no es nativo** de OpenSpec; `archive` **solo funde texto**. | La asignación/colisión de `REQ-` y la fusión por `REQ-` las implementa MazSpec envolviendo `archive` (post-MVP; el MVP asume **un change a la vez**). | [§5](#5-relación-con-openspec), [§32](#32-metadatos-auditoría-y-trazabilidad) |
+
+**Regla al regenerar el MVP:** antes de dar por bueno un milestone, comprobar que su parte de esta
+checklist se cumple (p. ej. M1 ⇒ C1–C4, C7, C9; M3 ⇒ C5, C6). El detalle de las pruebas del agente
+y el manual de verificación humana están en [`MVP_TEMPLATE.md`](./MVP_TEMPLATE.md).
